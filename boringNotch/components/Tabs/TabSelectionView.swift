@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import Defaults
 
 struct TabModel: Identifiable {
     let id = UUID()
@@ -14,14 +15,18 @@ struct TabModel: Identifiable {
     let view: NotchViews
 }
 
-let tabs = [
+private let allTabs = [
     TabModel(label: "Home", icon: "house.fill", view: .home),
-    TabModel(label: "Shelf", icon: "tray.fill", view: .shelf)
+    TabModel(label: "Shelf", icon: "tray.fill", view: .shelf),
+    TabModel(label: "Monitor", icon: "chart.xyaxis.line", view: .monitor)
 ]
 
 struct TabSelectionView: View {
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     @Namespace var animation
+    private var tabs: [TabModel] {
+        allTabs.filter { $0.view != .shelf || Defaults[.boringShelf] }
+    }
     var body: some View {
         HStack(spacing: 0) {
             ForEach(tabs) { tab in

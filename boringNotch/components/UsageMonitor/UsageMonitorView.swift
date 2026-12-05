@@ -111,7 +111,7 @@ struct UsageMonitorView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
                 if let snapshot = model.snapshot {
                     metricSection(
                         title: "CPU",
@@ -142,7 +142,7 @@ struct UsageMonitorView: View {
             }
             .padding(14)
         }
-        .frame(maxWidth: 460, maxHeight: 280)
+        .frame(maxWidth: 600, maxHeight: 280)
         .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 18))
         .onAppear { model.start() }
         .onDisappear { model.stop() }
@@ -164,16 +164,18 @@ struct UsageMonitorView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .frame(width: 22)
                 Text(title).font(.headline)
-                Spacer()
+                Spacer(minLength: 6)
                 Text(summary)
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.72))
+                    .lineLimit(1)
             }
             .foregroundStyle(.white)
             .contentShape(Rectangle())
         }
         .tint(.white.opacity(0.7))
         .padding(12)
+        .frame(maxWidth: .infinity, alignment: .top)
         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
     }
 

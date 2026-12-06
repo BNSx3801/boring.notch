@@ -15,11 +15,28 @@ import SwiftUI
 struct MusicPlayerView: View {
     @EnvironmentObject var vm: BoringViewModel
     let albumArtNamespace: Namespace.ID
+    let horizontalMediaGestureFeedback: CGFloat
+    @Binding var isHoveringMusicArea: Bool
+    @Binding var isLyricsMode: Bool
 
     var body: some View {
-        HStack {
-            AlbumArtView(vm: vm, albumArtNamespace: albumArtNamespace).padding(.all, 5)
-            MusicControlsView().drawingGroup().compositingGroup()
+        HStack(spacing: isLyricsMode ? 8 : 0) {
+            AlbumArtView(vm: vm, albumArtNamespace: albumArtNamespace)
+                .frame(width: isLyricsMode ? 78 : 120)
+                .frame(height: isLyricsMode ? 78 : nil)
+                .padding(.all, isLyricsMode ? 3 : 5 * (vm.notchSize.height / 190))
+            MusicControlsView(
+                horizontalMediaGestureFeedback: horizontalMediaGestureFeedback,
+                isLyricsMode: $isLyricsMode
+            )
+                .compositingGroup()
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHoveringMusicArea = hovering
+        }
+        .onDisappear {
+            isHoveringMusicArea = false
         }
     }
 }
@@ -28,6 +45,7 @@ struct AlbumArtView: View {
     @ObservedObject var musicManager = MusicManager.shared
     @ObservedObject var vm: BoringViewModel
     let albumArtNamespace: Namespace.ID
+    @Default(.showMediaSourceAppIcon) private var showMediaSourceAppIcon
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -40,15 +58,11 @@ struct AlbumArtView: View {
 
     private var albumArtBackground: some View {
         Image(nsImage: musicManager.albumArt)
-            .resizable()
-            .clipped()
+            .resizable().scaledToFit()
             .clipShape(
                 RoundedRectangle(
-                    cornerRadius: Defaults[.cornerRadiusScaling]
-                        ? MusicPlayerImageSizes.cornerRadiusInset.opened
-                        : MusicPlayerImageSizes.cornerRadiusInset.closed)
+                    cornerRadius: MusicPlayerImageSizes.cornerRadiusInset.opened)
             )
-            .aspectRatio(1, contentMode: .fit)
             .scaleEffect(x: 1.3, y: 1.4)
             .rotationEffect(.degrees(92))
             .blur(radius: 40)
@@ -60,47 +74,42 @@ struct AlbumArtView: View {
             Button {
                 musicManager.openMusicApp()
             } label: {
-                ZStack(alignment:.bottomTrailing) {
+                ZStack(alignment: .bottomTrailing) {
                     albumArtImage
                     appIconOverlay
                 }
             }
             .buttonStyle(PlainButtonStyle())
             .scaleEffect(musicManager.isPlaying ? 1 : 0.85)
-            
+
             albumArtDarkOverlay
         }
     }
 
     private var albumArtDarkOverlay: some View {
         Rectangle()
-            .aspectRatio(1, contentMode: .fit)
             .foregroundColor(Color.black)
             .opacity(musicManager.isPlaying ? 0 : 0.8)
             .blur(radius: 50)
+            .allowsHitTesting(false)
     }
-                
 
     private var albumArtImage: some View {
         Image(nsImage: musicManager.albumArt)
-            .resizable()
-            .aspectRatio(1, contentMode: .fit)
-            .matchedGeometryEffect(id: "albumArt", in: albumArtNamespace)
-            .clipped()
+            .interpolation(.high)
+            .resizable().scaledToFit()
             .clipShape(
                 RoundedRectangle(
-                    cornerRadius: Defaults[.cornerRadiusScaling]
-                        ? MusicPlayerImageSizes.cornerRadiusInset.opened
-                        : MusicPlayerImageSizes.cornerRadiusInset.closed)
+                    cornerRadius: MusicPlayerImageSizes.cornerRadiusInset.opened)
             )
+            .matchedGeometryEffect(id: "albumArt", in: albumArtNamespace)
     }
 
     @ViewBuilder
     private var appIconOverlay: some View {
-        if vm.notchState == .open && !musicManager.usingAppIconForArtwork {
-            AppIcon(for: musicManager.bundleIdentifier ?? "com.apple.Music")
-                .resizable()
-                .aspectRatio(contentMode: .fill)
+        if showMediaSourceAppIcon && vm.notchState == .open && !musicManager.usingAppIconForArtwork {
+            appIcon(for: musicManager.bundleIdentifier ?? MediaAppBundleID.appleMusic)
+                .resizable().scaledToFit()
                 .frame(width: 30, height: 30)
                 .offset(x: 10, y: 10)
                 .transition(.scale.combined(with: .opacity))
@@ -111,19 +120,22 @@ struct AlbumArtView: View {
 
 struct MusicControlsView: View {
     @ObservedObject var musicManager = MusicManager.shared
-        @EnvironmentObject var vm: BoringViewModel
-        @ObservedObject var webcamManager = WebcamManager.shared
+    @EnvironmentObject var vm: BoringViewModel
+    let horizontalMediaGestureFeedback: CGFloat
+    @Binding var isLyricsMode: Bool
     @State private var sliderValue: Double = 0
     @State private var dragging: Bool = false
     @State private var lastDragged: Date = .distantPast
     @Default(.musicControlSlots) private var slotConfig
     @Default(.musicControlSlotLimit) private var slotLimit
+    @Default(.showRemainingTime) private var showRemainingTime
 
     var body: some View {
         VStack(alignment: .leading) {
             songInfoAndSlider
             slotToolbar
         }
+        .frame(maxWidth: .infinity)
         .buttonStyle(PlainButtonStyle())
     }
 
@@ -134,77 +146,51 @@ struct MusicControlsView: View {
                 musicSlider
             }
         }
-        .padding(.top, 10)
+        .padding(.top, isLyricsMode ? 6 : 10)
         .padding(.leading, 5)
+        .frame(height: isLyricsMode ? 82 : nil)
     }
 
     private func songInfo(width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let titleFont: Font = isLyricsMode
+            ? .system(size: 14, weight: .semibold)
+            : .headline
+        let artistFont: Font = isLyricsMode
+            ? .system(size: 13, weight: .medium)
+            : .headline
+
+        return VStack(alignment: .leading, spacing: 0) {
+            MarqueeText(musicManager.songTitle, font: titleFont, color: .white, frameWidth: width)
             MarqueeText(
-                $musicManager.songTitle, font: .headline, nsFont: .headline, textColor: .white,
-                frameWidth: width)
-            MarqueeText(
-                $musicManager.artistName,
-                font: .headline,
-                nsFont: .headline,
-                textColor: Defaults[.playerColorTinting]
+                musicManager.artistName,
+                font: artistFont,
+                color: Defaults[.playerColorTinting]
                     ? Color(nsColor: musicManager.avgColor)
                         .ensureMinimumBrightness(factor: 0.6) : .gray,
                 frameWidth: width
             )
             .fontWeight(.medium)
-            if Defaults[.enableLyrics] {
-                TimelineView(.animation(minimumInterval: 0.25)) { timeline in
-                    let currentElapsed: Double = {
-                        guard musicManager.isPlaying else { return musicManager.elapsedTime }
-                        let delta = timeline.date.timeIntervalSince(musicManager.timestampDate)
-                        let progressed = musicManager.elapsedTime + (delta * musicManager.playbackRate)
-                        return min(max(progressed, 0), musicManager.songDuration)
-                    }()
-                    let line: String = {
-                        if musicManager.isFetchingLyrics { return "Loading lyrics…" }
-                        if !musicManager.syncedLyrics.isEmpty {
-                            return musicManager.lyricLine(at: currentElapsed)
-                        }
-                        let trimmed = musicManager.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines)
-                        return trimmed.isEmpty ? "No lyrics found" : trimmed.replacingOccurrences(of: "\n", with: " ")
-                    }()
-                    let isPersian = line.unicodeScalars.contains { scalar in
-                        let v = scalar.value
-                        return v >= 0x0600 && v <= 0x06FF
-                    }
-                    MarqueeText(
-                        .constant(line),
-                        font: .subheadline,
-                        nsFont: .subheadline,
-                        textColor: musicManager.isFetchingLyrics ? .gray.opacity(0.7) : .gray,
-                        frameWidth: width
-                    )
-                    .font(isPersian ? .custom("Vazirmatn-Regular", size: NSFont.preferredFont(forTextStyle: .subheadline).pointSize) : .subheadline)
-                    .lineLimit(1)
-                    .opacity(musicManager.isPlaying ? 1 : 0)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
         }
     }
 
     private var musicSlider: some View {
-        TimelineView(.animation(minimumInterval: musicManager.playbackRate > 0 ? 0.1 : nil)) { timeline in
+        MusicPlaybackTimeline(playbackRate: musicManager.playbackRate) { date in
             MusicSliderView(
                 sliderValue: $sliderValue,
                 duration: $musicManager.songDuration,
                 lastDragged: $lastDragged,
                 color: musicManager.avgColor,
                 dragging: $dragging,
-                currentDate: timeline.date,
+                currentDate: date,
                 timestampDate: musicManager.timestampDate,
                 elapsedTime: musicManager.elapsedTime,
                 playbackRate: musicManager.playbackRate,
-                isPlaying: musicManager.isPlaying
-            ) { newValue in
-                MusicManager.shared.seek(to: newValue)
-            }
+                isPlaying: musicManager.isPlaying,
+                onValueChange: { newValue in
+                    MusicManager.shared.seek(to: newValue)
+                },
+                trailingLabel: showRemainingTime ? .remaining : .duration
+            )
             .padding(.top, 5)
             .frame(height: 36)
         }
@@ -212,13 +198,35 @@ struct MusicControlsView: View {
 
     private var slotToolbar: some View {
         let slots = activeSlots
-        return HStack(spacing: 6) {
-            ForEach(Array(slots.enumerated()), id: \.offset) { index, slot in
-                slotView(for: slot)
-                    .frame(alignment: .center)
+        return HStack(spacing: 12) {
+            Spacer(minLength: 0)
+            HStack(spacing: 6) {
+                ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
+                    slotView(for: slot)
+                }
             }
+            Spacer(minLength: 0)
+            lyricsToggle
         }
-        .frame(maxWidth: .infinity, alignment: .center)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var lyricsToggle: some View {
+        Button {
+            withAnimation(.smooth(duration: 0.3)) {
+                isLyricsMode.toggle()
+            }
+        } label: {
+            Image(systemName: "quote.bubble")
+                .font(.body)
+                .foregroundStyle(isLyricsMode ? Color.accentColor : Color.primary)
+                .frame(width: 30, height: 30)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(Text("Lyrics"))
+        .accessibilityLabel(Text("Lyrics"))
+        .accessibilityValue(Text(isLyricsMode ? "Shown" : "Hidden"))
     }
 
     private var activeSlots: [MusicControlButton] {
@@ -229,7 +237,7 @@ struct MusicControlsView: View {
         let padded = slotConfig.padded(to: sanitizedLimit, filler: .none)
         let result = Array(padded.prefix(sanitizedLimit))
         // If calendar and camera are both visible alongside music, hide the edge slots
-        let shouldHideEdges = Defaults[.showCalendar] && Defaults[.showMirror] && webcamManager.cameraAvailable && vm.isCameraExpanded
+        let shouldHideEdges = Defaults[.showCalendar] && Defaults[.showMirror] && vm.camera.cameraAvailable && vm.camera.isSessionRunning
         if shouldHideEdges && result.count >= 5 {
             return Array(result.dropFirst().dropLast())
         }
@@ -237,44 +245,70 @@ struct MusicControlsView: View {
         return result
     }
 
-    @ViewBuilder
     private func slotView(for slot: MusicControlButton) -> some View {
-        switch slot {
-        case .shuffle:
-            HoverButton(icon: "shuffle", iconColor: musicManager.isShuffled ? .red : .primary, scale: .medium) {
-                MusicManager.shared.toggleShuffle()
+        MusicControlSlotButton(
+            slot: slot,
+            horizontalMediaGestureFeedback: horizontalMediaGestureFeedback
+        )
+    }
+}
+
+/// A single transport button, shared by the standard and compact layouts so
+/// both render the exact same controls — sizing, glyphs, swipe-to-skip
+/// bounce — and can't drift apart.
+struct MusicControlSlotButton: View {
+    @ObservedObject var musicManager = MusicManager.shared
+    let slot: MusicControlButton
+    let horizontalMediaGestureFeedback: CGFloat
+
+    var body: some View {
+        Group {
+            switch slot {
+            case .shuffle:
+                HoverButton(icon: "shuffle", iconColor: musicManager.isShuffled ? .red : .primary, scale: .medium) {
+                    MusicManager.shared.toggleShuffle()
+                }
+            case .previous:
+                HoverButton(icon: "backward.fill", scale: .medium) {
+                    MusicManager.shared.previousTrack()
+                }
+                .scaleEffect(horizontalMediaGestureFeedback > 0 ? 1.12 : 1)
+                .animation(.interactiveSpring(response: 0.18, dampingFraction: 0.62), value: horizontalMediaGestureFeedback)
+            case .playPause:
+                HoverButton(icon: musicManager.isPlaying ? "pause.fill" : "play.fill", scale: .large) {
+                    MusicManager.shared.togglePlay()
+                }
+            case .next:
+                HoverButton(icon: "forward.fill", scale: .medium) {
+                    MusicManager.shared.nextTrack()
+                }
+                .scaleEffect(horizontalMediaGestureFeedback < 0 ? 1.12 : 1)
+                .animation(.interactiveSpring(response: 0.18, dampingFraction: 0.62), value: horizontalMediaGestureFeedback)
+            case .repeatMode:
+                HoverButton(icon: repeatIcon, iconColor: repeatIconColor, scale: .medium) {
+                    MusicManager.shared.toggleRepeat()
+                }
+            case .mediaOutput:
+                MediaOutputSlotButton()
+            case .volume:
+                VolumeControlView()
+            case .favorite:
+                FavoriteControlButton()
+            case .goBackward:
+                HoverButton(icon: "gobackward.15", scale: .medium) {
+                    MusicManager.shared.skip(seconds: -15)
+                }
+            case .goForward:
+                HoverButton(icon: "goforward.15", scale: .medium) {
+                    MusicManager.shared.skip(seconds: 15)
+                }
+            case .none:
+                Color.clear.frame(height: 1)
             }
-        case .previous:
-            HoverButton(icon: "backward.fill", scale: .medium) {
-                MusicManager.shared.previousTrack()
-            }
-        case .playPause:
-            HoverButton(icon: musicManager.isPlaying ? "pause.fill" : "play.fill", scale: .large) {
-                MusicManager.shared.togglePlay()
-            }
-        case .next:
-            HoverButton(icon: "forward.fill", scale: .medium) {
-                MusicManager.shared.nextTrack()
-            }
-        case .repeatMode:
-            HoverButton(icon: repeatIcon, iconColor: repeatIconColor, scale: .medium) {
-                MusicManager.shared.toggleRepeat()
-            }
-        case .volume:
-            VolumeControlView()
-        case .favorite:
-            FavoriteControlButton()
-        case .goBackward:
-            HoverButton(icon: "gobackward.15", scale: .medium) {
-                MusicManager.shared.skip(seconds: -15)
-            }
-        case .goForward:
-            HoverButton(icon: "goforward.15", scale: .medium) {
-                MusicManager.shared.skip(seconds: 15)
-            }
-        case .none:
-            Color.clear.frame(height: 1)
         }
+        .help(slot.actionLabel(isPlaying: musicManager.isPlaying, isFavorite: musicManager.isFavoriteTrack))
+        .accessibilityLabel(slot.actionLabel(isPlaying: musicManager.isPlaying, isFavorite: musicManager.isFavoriteTrack))
+        .accessibilityHidden(slot == .none)
     }
 
     private var repeatIcon: String {
@@ -298,6 +332,19 @@ struct MusicControlsView: View {
     }
 }
 
+struct MusicPlaybackTimeline<Content: View>: View {
+    let playbackRate: Double
+    @ViewBuilder let content: (Date) -> Content
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: playbackRate > 0 ? musicPlaybackTickInterval : nil)) { context in
+            content(context.date)
+        }
+    }
+}
+
+private let musicPlaybackTickInterval: TimeInterval = 0.2
+
 struct FavoriteControlButton: View {
     @ObservedObject var musicManager = MusicManager.shared
 
@@ -318,7 +365,84 @@ struct FavoriteControlButton: View {
     }
 }
 
-private extension Array where Element == MusicControlButton {
+/// Audio-output slot for a control row. Shows where audio is going and
+/// switches it, via a popover device picker. Both layouts use this through
+/// MusicControlSlotButton.
+struct MediaOutputSlotButton: View {
+    @EnvironmentObject private var vm: BoringViewModel
+    @ObservedObject private var routeManager = AudioRouteManager.shared
+    @State private var showingPicker = false
+    @State private var isHoveringButton = false
+    @State private var isHoveringPopover = false
+    @State private var hideTask: Task<Void, Never>?
+
+    var body: some View {
+        HoverButton(icon: routeSymbol, scale: .medium) {
+            // Enumerate on open rather than polling: devices come and go
+            // (AirPods connecting, a display waking) and a list built at
+            // launch would be stale by the time anyone opened it.
+            if routeManager.devices.isEmpty {
+                // A popover sizes its window once, at presentation. Opening
+                // on the empty placeholder would size it to that and
+                // truncate names that arrive a moment later.
+                routeManager.refreshDevices { showingPicker = true }
+            } else {
+                routeManager.refreshDevices()
+                showingPicker.toggle()
+            }
+        }
+        .onHover { hovering in
+            isHoveringButton = hovering
+            if hovering {
+                hideTask?.cancel()
+                hideTask = nil
+            } else {
+                scheduleHideIfNeeded()
+            }
+        }
+        .popover(isPresented: $showingPicker, arrowEdge: .bottom) {
+            AudioOutputPicker(routeManager: routeManager) {
+                showingPicker = false
+            }
+            .onHover { hovering in
+                isHoveringPopover = hovering
+                if hovering {
+                    hideTask?.cancel()
+                    hideTask = nil
+                } else {
+                    scheduleHideIfNeeded()
+                }
+            }
+        }
+        .onChange(of: showingPicker) { _, isShowing in
+            vm.isPopoverActive = isShowing
+        }
+        .onDisappear {
+            hideTask?.cancel()
+            hideTask = nil
+            vm.isPopoverActive = false
+        }
+    }
+
+    /// Prefer the live device's own icon; fall back to the resolver's
+    /// classification before the first enumeration has run.
+    private var routeSymbol: String {
+        routeManager.activeDevice?.iconName ?? AudioOutputRouteResolver.shared.outputRouteSymbol()
+    }
+
+    private func scheduleHideIfNeeded() {
+        if isHoveringButton || isHoveringPopover { return }
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            await MainActor.run { withAnimation { showingPicker = false } }
+        }
+    }
+}
+
+// Internal so the compact layout's slot row can share the padding rule.
+extension Array where Element == MusicControlButton {
     func padded(to length: Int, filler: MusicControlButton) -> [MusicControlButton] {
         if count >= length { return self }
         return self + Array(repeating: filler, count: length - count)
@@ -334,7 +458,7 @@ struct VolumeControlView: View {
     @State private var showVolumeSlider: Bool = false
     @State private var lastVolumeUpdateTime: Date = Date.distantPast
     private let volumeUpdateThrottle: TimeInterval = 0.1
-    
+
     var body: some View {
         HStack(spacing: 4) {
             Button(action: {
@@ -351,6 +475,8 @@ struct VolumeControlView: View {
             .buttonStyle(PlainButtonStyle())
             .disabled(!musicManager.volumeControlSupported)
             .frame(width: 24)
+            .help(MusicControlButton.volume.label)
+            .accessibilityLabel(MusicControlButton.volume.label)
 
             if showVolumeSlider && musicManager.volumeControlSupported {
                 CustomSlider(
@@ -371,6 +497,7 @@ struct VolumeControlView: View {
                     }
                 )
                 .frame(width: 48, height: 8)
+                .accessibilityLabel(MusicControlButton.volume.label)
                 .transition(.scale.combined(with: .opacity))
             }
         }
@@ -399,8 +526,11 @@ struct VolumeControlView: View {
             // volumeUpdateTask?.cancel() // No longer needed
         }
     }
-    
-    
+
+    /// Level-reactive speaker waves (v2.7.3 behavior). The route-device
+    /// glyphs (AirPods, headphones, …) that replaced these belong to the
+    /// media-output button beside this slot — duplicating them here made
+    /// volume and output indistinguishable and static while dragging.
     private var volumeIcon: String {
         if !musicManager.volumeControlSupported {
             return "speaker.slash"
@@ -420,49 +550,241 @@ struct VolumeControlView: View {
 
 struct NotchHomeView: View {
     @EnvironmentObject var vm: BoringViewModel
-    @ObservedObject var webcamManager = WebcamManager.shared
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     let albumArtNamespace: Namespace.ID
+    let horizontalMediaGestureFeedback: CGFloat
+    @Binding var isHoveringMusicArea: Bool
+    @Binding var isLyricsMode: Bool
 
     var body: some View {
-        Group {
-            if !coordinator.firstLaunch {
-                mainContent
+        mainContent
+            .transition(.opacity)
+            .onChange(of: isLyricsMode) { _, isPresented in
+                if isPresented {
+                    vm.isHoveringCalendar = false
+                }
             }
-        }
-        // simplified: use a straightforward opacity transition
-        .transition(.opacity)
     }
 
     private var shouldShowCamera: Bool {
-        Defaults[.showMirror] && webcamManager.cameraAvailable && vm.isCameraExpanded
+        Defaults[.showMirror] && vm.camera.cameraAvailable && vm.camera.isSessionRunning
     }
 
     private var mainContent: some View {
-        HStack(alignment: .top, spacing: (shouldShowCamera && Defaults[.showCalendar]) ? 10 : 15) {
-            MusicPlayerView(albumArtNamespace: albumArtNamespace)
+        return Group {
+            if isLyricsMode {
+                HStack(alignment: .center, spacing: 12) {
+                    musicPlayer
+                        .frame(width: 352)
 
-            if Defaults[.showCalendar] {
-                CalendarView()
-                    .frame(width: shouldShowCamera ? 170 : 215)
-                    .onHover { isHovering in
-                        vm.isHoveringCalendar = isHovering
+                    LyricsPane()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.trailing, 12)
+                }
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+            } else {
+                HStack(alignment: .top, spacing: (shouldShowCamera && Defaults[.showCalendar]) ? 10 : 15) {
+                    musicPlayer
+
+                    if Defaults[.showCalendar] {
+                        CalendarView()
+                            .frame(width: shouldShowCamera ? 170 : 215)
+                            .onHover { isHovering in
+                                vm.isHoveringCalendar = isHovering
+                            }
+                            .environmentObject(vm)
+                            .transition(.opacity)
                     }
-                    .environmentObject(vm)
-                    .transition(.opacity)
-            }
 
-            if shouldShowCamera {
-                CameraPreviewView(webcamManager: webcamManager)
-                    .scaledToFit()
-                    .opacity(vm.notchState == .closed ? 0 : 1)
-                    .blur(radius: vm.notchState == .closed ? 20 : 0)
-                    .animation(.interactiveSpring(response: 0.32, dampingFraction: 0.76, blendDuration: 0), value: shouldShowCamera)
+                    if shouldShowCamera {
+                        CameraPreviewView(camera: vm.camera)
+                            .scaledToFit()
+                            .opacity(vm.notchState == .closed ? 0 : 1)
+                            .animation(.interactiveSpring(response: 0.32, dampingFraction: 0.76, blendDuration: 0), value: shouldShowCamera)
+                    }
+                }
+                .transition(.opacity)
             }
         }
-        .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity))
-        .blur(radius: vm.notchState == .closed ? 30 : 0)
+    }
+
+    private var musicPlayer: some View {
+        MusicPlayerView(
+            albumArtNamespace: albumArtNamespace,
+            horizontalMediaGestureFeedback: horizontalMediaGestureFeedback,
+            isHoveringMusicArea: $isHoveringMusicArea,
+            isLyricsMode: $isLyricsMode
+        )
+    }
+}
+
+private struct LyricsPane: View {
+    @ObservedObject private var musicManager = MusicManager.shared
+    @ObservedObject private var lyricsService = LyricsService.shared
+    @State private var lyricsTask: Task<Void, Never>?
+    @State private var loadedTrackKey: String?
+
+    private var trackKey: String {
+        [musicManager.bundleIdentifier ?? "", musicManager.songTitle, musicManager.artistName]
+            .joined(separator: "\u{1F}")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Lyrics")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+
+            Group {
+                if loadedTrackKey != trackKey || lyricsService.isFetchingLyrics {
+                    loadingState
+                } else if !lyricsService.syncedLyrics.isEmpty {
+                    syncedLyrics
+                } else if !lyricsService.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    plainLyrics
+                } else {
+                    unavailableState
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .onAppear(perform: loadLyrics)
+        .onChange(of: trackKey) { _, _ in
+            loadLyrics()
+        }
+        .onDisappear {
+            lyricsTask?.cancel()
+        }
+    }
+
+    private var loadingState: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+            Text("Loading lyrics…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+
+    private var unavailableState: some View {
+        Label("Lyrics unavailable", systemImage: "text.quote")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+
+    private var plainLyrics: some View {
+        ScrollView(.vertical) {
+            Text(lyricsService.currentLyrics)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.88))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var syncedLyrics: some View {
+        MusicPlaybackTimeline(playbackRate: musicManager.playbackRate) { date in
+            let elapsed: Double = {
+                guard musicManager.isPlaying else { return musicManager.elapsedTime }
+                let delta = date.timeIntervalSince(musicManager.timestampDate)
+                return min(max(musicManager.elapsedTime + delta * musicManager.playbackRate, 0), musicManager.songDuration)
+            }()
+
+            SyncedLyricsList(lines: lyricsService.syncedLyrics, elapsed: elapsed)
+        }
+    }
+
+    private func loadLyrics() {
+        lyricsTask?.cancel()
+        loadedTrackKey = nil
+
+        let requestedKey = trackKey
+        let bundleIdentifier = musicManager.bundleIdentifier
+        let title = musicManager.songTitle
+        let artist = musicManager.artistName
+
+        lyricsTask = Task { @MainActor in
+            // Track metadata fields publish separately; coalesce them so a track
+            // change produces one lookup with the settled title and artist.
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, requestedKey == trackKey else { return }
+
+            if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lyricsService.clearLyrics()
+                loadedTrackKey = requestedKey
+                return
+            }
+
+            await lyricsService.fetchLyrics(
+                bundleIdentifier: bundleIdentifier,
+                title: title,
+                artist: artist
+            )
+            guard !Task.isCancelled, requestedKey == trackKey else { return }
+            loadedTrackKey = requestedKey
+        }
+    }
+}
+
+private struct SyncedLyricsList: View {
+    let lines: [(time: Double, text: String)]
+    let elapsed: Double
+
+    private var activeIndex: Int? {
+        LyricsService.activeLyricIndex(in: lines, at: elapsed)
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                        Text(line.text)
+                            .font(.system(
+                                size: index == activeIndex ? 18 : 14,
+                                weight: index == activeIndex ? .semibold : .medium
+                            ))
+                            .foregroundStyle(
+                                index == activeIndex
+                                    ? Color.white
+                                    : Color.white.opacity(0.42)
+                            )
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id(index)
+                    }
+                }
+                .padding(.vertical, 36)
+            }
+            .scrollIndicators(.hidden)
+            .onAppear {
+                DispatchQueue.main.async {
+                    scrollToActiveLine(using: proxy, animated: false)
+                }
+            }
+            .onChange(of: activeIndex) { _, _ in
+                scrollToActiveLine(using: proxy, animated: true)
+            }
+        }
+    }
+
+    private func scrollToActiveLine(using proxy: ScrollViewProxy, animated: Bool) {
+        guard let activeIndex else { return }
+        let scroll = { proxy.scrollTo(activeIndex, anchor: .center) }
+        if animated {
+            withAnimation(.easeInOut(duration: 0.3), scroll)
+        } else {
+            scroll()
+        }
     }
 }
 
@@ -479,31 +801,28 @@ struct MusicSliderView: View {
     let isPlaying: Bool
     var onValueChange: (Double) -> Void
 
+    // Ported from Atoll (GPL-3.0, itself a boring.notch fork) so the
+    // trailing timestamp can count down instead of showing the duration.
+    var trailingLabel: TrailingLabel = .duration
+
+    enum TrailingLabel {
+        case duration
+        /// Counts down: "-2:56".
+        case remaining
+    }
 
     var body: some View {
         VStack {
-            CustomSlider(
-                value: $sliderValue,
-                range: 0...duration,
-                color: Defaults[.sliderColor] == SliderColorEnum.albumArt
-                    ? Color(nsColor: color).ensureMinimumBrightness(factor: 0.8)
-                    : Defaults[.sliderColor] == SliderColorEnum.accent ? .effectiveAccent : .white,
-                dragging: $dragging,
-                lastDragged: $lastDragged,
-                onValueChange: onValueChange
-            )
-            .frame(height: 10, alignment: .center)
+            sliderCore
+                .frame(height: sliderFrameHeight, alignment: .center)
 
             HStack {
                 Text(timeString(from: sliderValue))
                 Spacer()
-                Text(timeString(from: duration))
+                Text(trailingTimeText)
             }
             .fontWeight(.medium)
-            .foregroundColor(
-                Defaults[.playerColorTinting]
-                    ? Color(nsColor: color).ensureMinimumBrightness(factor: 0.6) : .gray
-            )
+            .foregroundColor(timeLabelColor)
             .font(.caption)
         }
         .onChange(of: currentDate) {
@@ -512,7 +831,39 @@ struct MusicSliderView: View {
         }
     }
 
+    private var sliderCore: some View {
+        CustomSlider(
+            value: $sliderValue,
+            range: 0...duration,
+            color: Defaults[.sliderColor] == SliderColorEnum.albumArt
+                ? Color(nsColor: color).ensureMinimumBrightness(factor: 0.8)
+                : Defaults[.sliderColor] == SliderColorEnum.accent ? .effectiveAccent : .white,
+            dragging: $dragging,
+            lastDragged: $lastDragged,
+            onValueChange: onValueChange
+        )
+    }
+
+    private var timeLabelColor: Color {
+        Defaults[.playerColorTinting]
+            ? Color(nsColor: color).ensureMinimumBrightness(factor: 0.6) : .gray
+    }
+
+    private var trailingTimeText: String {
+        switch trailingLabel {
+        case .duration:
+            return timeString(from: duration)
+        case .remaining:
+            return "-" + timeString(from: max(duration - sliderValue, 0))
+        }
+    }
+
+    private var sliderFrameHeight: CGFloat {
+        10
+    }
+
     func timeString(from seconds: Double) -> String {
+        guard seconds.isFinite else { return "--:--" }
         let totalMinutes = Int(seconds) / 60
         let remainingSeconds = Int(seconds) % 60
         let hours = totalMinutes / 60

@@ -19,8 +19,15 @@ private struct UsageSnapshot {
 @MainActor
 private final class UsageMonitorModel: ObservableObject {
     @Published private(set) var snapshot: UsageSnapshot?
+    /// Kept separate from `snapshot` so a missing sensor reading never
+    /// blanks the CPU and Memory cards.
+    @Published private(set) var temperature: ChipTemperature?
+    @Published private(set) var thermalState = ProcessInfo.processInfo.thermalState
+
+    private let temperatureReader = ChipTemperatureReader()
 
     private var timer: Timer?
+    private var temperatureTask: Task<Void, Never>?
     private var previousCPUTicks: (user: UInt32, system: UInt32, idle: UInt32, nice: UInt32)?
 
     func start() {
@@ -35,9 +42,12 @@ private final class UsageMonitorModel: ObservableObject {
         timer?.invalidate()
         timer = nil
         previousCPUTicks = nil
+        temperatureTask?.cancel()
+        temperatureTask = nil
     }
 
     private func refresh() {
+        refreshTemperatures()
         guard let memory = readMemory(), let swap = readSwap(), let cpu = readCPU() else { return }
         snapshot = UsageSnapshot(
             cpuUser: cpu.user,
@@ -48,6 +58,18 @@ private final class UsageMonitorModel: ObservableObject {
             swapUsed: swap.used,
             swapTotal: swap.total
         )
+    }
+
+    private func refreshTemperatures() {
+        thermalState = ProcessInfo.processInfo.thermalState
+        guard temperatureTask == nil else { return }
+        let reader = temperatureReader
+        temperatureTask = Task { [weak self] in
+            let reading = await Task.detached(priority: .utility) { reader.read() }.value
+            guard let self, !Task.isCancelled else { return }
+            self.temperature = reading
+            self.temperatureTask = nil
+        }
     }
 
     private func readCPU() -> (user: Double, system: Double, idle: Double)? {
@@ -108,6 +130,7 @@ struct UsageMonitorView: View {
     @StateObject private var model = UsageMonitorModel()
     @State private var cpuExpanded = true
     @State private var memoryExpanded = true
+    @State private var temperatureExpanded = true
 
     var body: some View {
         ScrollView {
@@ -132,6 +155,19 @@ struct UsageMonitorView: View {
                     ) {
                         amountRow("RAM used", used: snapshot.memoryUsed, total: snapshot.memoryTotal)
                         amountRow("Swap used", used: snapshot.swapUsed, total: snapshot.swapTotal)
+                    }
+
+                    metricSection(
+                        title: "Temp",
+                        icon: "thermometer.medium",
+                        summary: temperatureSummary,
+                        isExpanded: $temperatureExpanded
+                    ) {
+                        if let reading = model.temperature {
+                            temperatureRow("Chip", celsius: reading.average)
+                            temperatureRow("Hottest", celsius: reading.hottest)
+                        }
+                        thermalStateRow
                     }
                 } else {
                     ProgressView("Reading system usage…")
@@ -169,6 +205,7 @@ struct UsageMonitorView: View {
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .foregroundStyle(.white)
             .contentShape(Rectangle())
@@ -183,7 +220,7 @@ struct UsageMonitorView: View {
         HStack(spacing: 10) {
             Text(title)
                 .foregroundStyle(.white.opacity(0.75))
-                .frame(width: 54, alignment: .leading)
+                .frame(width: 46, alignment: .leading)
             ProgressView(value: value)
                 .tint(title == "Idle" ? .gray : .cyan)
             Text(percentage(value))
@@ -200,6 +237,57 @@ struct UsageMonitorView: View {
             Text("\(byteCount(used)) / \(byteCount(total))")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.white)
+        }
+    }
+
+    /// The chip temperature, or the thermal state when no sensors are available.
+    private var temperatureSummary: String {
+        model.temperature.map { temperature($0.average) } ?? thermalStateName(model.thermalState)
+    }
+
+    private func temperatureRow(_ title: String, celsius: Double) -> some View {
+        HStack {
+            Text(title).foregroundStyle(.white.opacity(0.75))
+            Spacer()
+            Text(temperature(celsius))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.white)
+        }
+    }
+
+    private var thermalStateRow: some View {
+        HStack {
+            Text("State").foregroundStyle(.white.opacity(0.75))
+            Spacer()
+            Text(thermalStateName(model.thermalState))
+                .font(.caption)
+                .foregroundStyle(thermalStateColor(model.thermalState))
+        }
+    }
+
+    private func temperature(_ celsius: Double) -> String {
+        Measurement(value: celsius, unit: UnitTemperature.celsius).formatted(
+            .measurement(width: .narrow, usage: .weather, numberFormatStyle: .number.precision(.fractionLength(0)))
+        )
+    }
+
+    private func thermalStateName(_ state: ProcessInfo.ThermalState) -> String {
+        switch state {
+        case .nominal: "Nominal"
+        case .fair: "Fair"
+        case .serious: "Serious"
+        case .critical: "Critical"
+        @unknown default: "Unknown"
+        }
+    }
+
+    private func thermalStateColor(_ state: ProcessInfo.ThermalState) -> Color {
+        switch state {
+        case .nominal: .green
+        case .fair: .yellow
+        case .serious: .orange
+        case .critical: .red
+        @unknown default: .gray
         }
     }
 
